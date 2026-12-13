@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>海嘯模擬 Tsunami Simulator — 淺水波傳播與淺化</title>
+<style>
+:root{--bg:#071826;--panel:#0d2a3f;--panel2:#10344d;--ink:#e8f4fb;--muted:#9fc3d8;--accent:#ffb703;--accent2:#2ec4b6;--danger:#ff6b6b;--line:#1d4a66}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:linear-gradient(180deg,#05121f,var(--bg) 240px);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 8px;max-width:1080px;margin:auto}
+h1{margin:0;font-size:clamp(1.5rem,5vw,2.3rem);letter-spacing:.02em}
+h1 .en{color:var(--accent2);font-size:.55em;display:block;letter-spacing:.18em;text-transform:uppercase}
+.sub{color:var(--muted);max-width:46em;margin:.5em 0 0}
+main{max-width:1080px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+canvas{width:100%;height:auto;display:block;background:#0a2236;border-radius:10px;touch-action:manipulation}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px 18px}
+label{display:block;font-size:.92rem;color:var(--muted)}
+label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent);min-height:32px}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:9px 16px;font-size:.95rem;cursor:pointer;min-height:42px}
+button:hover,button:focus-visible{border-color:var(--accent2);outline:none}
+button.primary{background:var(--accent);color:#231a00;border-color:var(--accent);font-weight:700}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px}
+.stat .k{font-size:.8rem;color:var(--muted)}
+.stat .v{font-size:1.35rem;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .u{font-size:.8rem;color:var(--muted);font-weight:400}
+.warn{border-left:4px solid var(--danger);background:#2a1620;padding:10px 12px;border-radius:8px}
+details summary{cursor:pointer;font-weight:700}
+code{background:#061826;padding:1px 6px;border-radius:5px}
+footer{max-width:1080px;margin:auto;padding:0 16px 36px;color:var(--muted);font-size:.88rem}
+@media(max-width:560px){.card{padding:11px}button{flex:1 1 auto}}
+</style>
+</head>
+<body>
+<header>
+<h1><span class="en">Tsunami Simulator</span>🌊 海嘯模擬：淺水波傳播與淺化</h1>
+<p class="sub">海底地震抬升海面後，波以 <code>c = √(g·h)</code> 的速度穿越深海——水深 4,000 公尺時快如噴射機；接近海岸、水深變淺時波速驟降、波長縮短、波高依格林定律（Green's law）放大。調整震源參數，觀察一維淺水方程的即時演算。</p>
+</header>
+<main>
+<section class="card">
+<canvas id="board" width="960" height="420" aria-label="海嘯剖面模擬畫面"></canvas>
+<div class="btnrow">
+<button id="btnPlay" class="primary">▶ 開始模擬</button>
+<button id="btnReset">↺ 重設</button>
+<button id="btnStep">⏭ 快轉 60 秒</button>
+</div>
+<div class="btnrow" role="group" aria-label="情境預設">
+<button data-preset="far">預設：遠洋 Mw 9.0</button>
+<button data-preset="near">預設：近海 Mw 8.0</button>
+<button data-preset="small">預設：小型 Mw 7.2</button>
+</div>
+</section>
+
+<section class="card">
+<h2>震源與海岸參數</h2>
+<div class="controls">
+<label>地震規模 Mw <b id="vMw"></b><input type="range" id="rngMw" min="6.5" max="9.5" step="0.1" value="8.6"></label>
+<label>震源距海岸 <b id="vDist"></b><input type="range" id="rngDist" min="30" max="400" step="5" value="180"></label>
+<label>深海水深 <b id="vDepth"></b><input type="range" id="rngDepth" min="500" max="6000" step="100" value="4000"></label>
+<label>大陸棚寬度 <b id="vShelf"></b><input type="range" id="rngShelf" min="5" max="120" step="5" value="40"></label>
+<label>海灘坡度 <b id="vSlope"></b><input type="range" id="rngSlope" min="0.2" max="5" step="0.1" value="1"></label>
+<label>模擬速度 <b id="vSpeed"></b><input type="range" id="rngSpeed" min="1" max="60" step="1" value="20"></label>
+</div>
+</section>
+
+<section class="card">
+<h2>即時讀數</h2>
+<div class="stats">
+<div class="stat"><div class="k">模擬時間</div><div class="v" id="stTime">0 <span class="u">分鐘</span></div></div>
+<div class="stat"><div class="k">深海波速 √(g·h)</div><div class="v" id="stWaveSpeed">—</div></div>
+<div class="stat"><div class="k">預估抵達海岸</div><div class="v" id="stArrival">—</div></div>
+<div class="stat"><div class="k">初始波高（深海）</div><div class="v" id="stAmp0">—</div></div>
+<div class="stat"><div class="k">淺化後波高（10 m 水深）</div><div class="v" id="stShoal">—</div></div>
+<div class="stat"><div class="k">估計溯上高度 Run-up</div><div class="v" id="stRunup">—</div></div>
+<div class="stat"><div class="k">估計淹水距離</div><div class="v" id="stInund">—</div></div>
+<div class="stat"><div class="k">目前最大波高（模擬）</div><div class="v" id="stMaxEta">—</div></div>
+</div>
+<p class="warn">⚠️ 本頁為<strong>教育用簡化模型</strong>，不是海嘯預警系統，<strong>絕不可用於疏散或工程決策</strong>。真實海嘯警報請以中央氣象署（CWA）與國家災害防救科技中心發布為準；感受到強烈或長時間搖晃、或海水異常退去時，請立即往高處疏散，不要等待警報。</p>
+</section>
+
+<section class="card">
+<details>
+<summary>模型說明與簡化假設</summary>
+<ul>
+<li><b>波速</b>：淺水波近似 <code>c = √(g·h)</code>，g = 9.81 m/s²。水深 4,000 m → 約 198 m/s ≈ 713 km/h；水深 10 m → 約 35 km/h。</li>
+<li><b>淺化（Green's law）</b>：波高隨水深以 <code>H₂ = H₁·(h₁/h₂)^¼</code> 放大（能量通量守恆、波前寬度不變的假設）。</li>
+<li><b>動態模擬</b>：一維線性化淺水方程（交錯格點、蛙跳積分）：<code>∂η/∂t = −∂(h·u)/∂x</code>、<code>∂u/∂t = −g·∂η/∂x</code>，含近岸摩擦阻尼與乾濕邊界（溯上/退水）。時間步長依 CFL 條件 <code>dt ≤ dx/√(g·h<sub>max</sub>)</code> 自動決定。</li>
+<li><b>震源</b>：初始海面位移以高斯隆起近似，振幅與寬度由 Mw 經經驗縮放估計（Mw 9 → 深海振幅約 1 m、源寬約 200 km 量級，實際差異極大）。</li>
+<li><b>溯上估計</b>：採 Synolakis 型公式的簡化版，由近岸波高與海灘坡度推估，僅供量級參考。</li>
+<li><b>未包含</b>：二維折射/繞射、港灣共振、波浪破碎、非線性陡化細節、真實海底地形、潮汐與河口效應。畫面垂直方向大幅誇張，水平/垂直不同比例。</li>
+</ul>
+</details>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明</strong>：本網站為非營利教育用途之簡化模擬，所有數值僅供學習量級概念，不構成任何預警、疏散、工程或保險建議。真實海嘯資訊請參閱中央氣象署（www.cwa.gov.tw）海嘯警報與內政部消防署防災資訊。模型公式：淺水波速 √(gh)、Green's law 淺化、一維線性淺水方程。</p>
+</footer>
+<script>
+"use strict";
+var G=9.81;
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+/* ---------- analytic model ---------- */
+function waveSpeed(h){return h>0?Math.sqrt(G*h):0;}               /* m/s */
+function shoalingFactor(h1,h2){if(h1<=0||h2<=0)return 0;return Math.pow(h1/h2,0.25);}
+function shoaledHeight(H1,h1,h2){return H1*shoalingFactor(h1,h2);}
+/* empirical source scaling (order-of-magnitude, educational) */
+function initialAmplitude(mw){return 0.1*Math.pow(10,0.5*(mw-7));}          /* m, deep ocean */
+function sourceWidthKm(mw){return 20*Math.pow(10,0.5*(mw-7));}             /* km */
+function wavelengthKm(mw){return 2.2*sourceWidthKm(mw);}
+/* Synolakis-inspired simplified run-up: R = 2.831*sqrt(cot(beta))*(H)^(5/4)/h^(1/4) scaled, capped */
+function runupEstimate(Hnear,slopePct,hNear){
+  if(Hnear<=0||slopePct<=0)return 0;
+  var cot=100/slopePct, h=hNear||10;
+  var R=2.831*Math.sqrt(cot)*Math.pow(Hnear,1.25)/Math.pow(h,0.25);
+  return Math.min(R,60);
+}
+function inundationDistance(R,slopePct){if(slopePct<=0)return 0;return R/(slopePct/100);} /* m inland */
+/* bathymetry: x from source side (0) to inland end (L). Coast at x=distKm.
+   depth: deep offshore, linear shoaling across shelf, beach slope on land. bed<0 sea, >0 land (m) */
+function bedElevation(xKm,p){
+  var coast=p.distKm, shelfStart=coast-p.shelfKm;
+  if(xKm<=shelfStart)return -p.depth;
+  if(xKm<coast){var f=(xKm-shelfStart)/p.shelfKm;return -p.depth*(1-f)-2*f;} /* to -2 m at shoreline */
+  return -2+(xKm-coast)*1000*(p.slopePct/100);
+}
+function arrivalTimeSec(p){ /* numeric integral of dx/c(x) from source centre to coast */
+  var n=4000,sum=0,dx=p.distKm*1000/n;
+  for(var i=0;i<n;i++){var x=(i+0.5)*dx/1000;var h=Math.max(1,-bedElevation(x,p));sum+=dx/waveSpeed(h);}
+  return sum;
+}
+function summarize(p){
+  var A0=initialAmplitude(p.mw);
+  var Hnear=shoaledHeight(A0,p.depth,10);
+  var R=runupEstimate(Hnear,p.slopePct,10);
+  return {amp0:A0,sourceWidthKm:sourceWidthKm(p.mw),wavelengthKm:wavelengthKm(p.mw),
+    deepSpeed:waveSpeed(p.depth),arrivalSec:arrivalTimeSec(p),nearHeight:Hnear,
+    runup:R,inundationM:inundationDistance(R,p.slopePct)};
+}
+/* ---------- 1D linear shallow-water solver, staggered grid ---------- */
+function createSim(p){
+  var landKm=25, Lkm=p.distKm+landKm, N=360, dx=Lkm*1000/N;
+  var bed=new Float64Array(N),h=new Float64Array(N),eta=new Float64Array(N),u=new Float64Array(N+1);
+  for(var i=0;i<N;i++){bed[i]=bedElevation((i+0.5)*dx/1000,p);h[i]=Math.max(0,-bed[i]);}
+  var A0=initialAmplitude(p.mw), sig=Math.max(dx*2,sourceWidthKm(p.mw)*1000/5), x0=sig*1.6;
+  for(var j=0;j<N;j++){var x=(j+0.5)*dx;eta[j]=A0*Math.exp(-Math.pow(x-x0,2)/(2*sig*sig));}
+  /* progressive-wave velocity u=(c/h)*eta so the hump travels toward the coast
+     instead of splitting equally both ways from rest */
+  for(var f=1;f<N;f++){
+    var etaF=0.5*(eta[f-1]+eta[f]), hF=Math.max(5,0.5*(h[f-1]+h[f]));
+    u[f]=etaF*waveSpeed(hF)/hF;
+  }
+  var cmax=waveSpeed(Math.max(1,p.depth));
+  var dt=0.4*dx/cmax;
+  return {p:p,N:N,dx:dx,dt:dt,Lkm:Lkm,bed:bed,h:h,eta:eta,u:u,t:0,steps:0,
+          maxEta:A0,maxRunup:0,coastIdx:Math.floor(p.distKm*1000/dx)};
+}
+function stepSim(s,seconds){
+  var n=Math.max(1,Math.round(seconds/s.dt)),N=s.N,dx=s.dx,dt=s.dt;
+  for(var k=0;k<n;k++){
+    /* momentum at faces: du/dt = -g d(eta)/dx, only where face is wet */
+    for(var i=1;i<N;i++){
+      var hFace=0.5*(s.h[i-1]+s.h[i]);
+      var wet=(s.bed[i-1]<s.eta[i-1]||s.bed[i]<s.eta[i]);
+      if(hFace<0.05&&!wet){s.u[i]=0;continue;}
+      s.u[i]-=G*dt*(s.eta[i]-s.eta[i-1])/dx;
+      /* bottom friction, stronger in shallow water */
+      var fric=0.0004+0.02/Math.max(2,hFace);
+      s.u[i]*=Math.max(0,1-fric*dt*10);
+    }
+    s.u[0]=0;s.u[N]=0;
+    /* continuity: deta/dt = -d(h u)/dx ; dry cells only wet from neighbours */
+    var prev=s.eta.slice();
+    for(var j=0;j<N;j++){
+      var hL=0.5*(s.h[Math.max(0,j-1)]+s.h[j]),hR=0.5*(s.h[j]+s.h[Math.min(N-1,j+1)]);
+      var qL=Math.max(hL,prev[j]-s.bed[j]>0?0.2:0)*s.u[j];
+      var qR=Math.max(hR,prev[j]-s.bed[j]>0?0.2:0)*s.u[j+1];
+      if(s.bed[j]>=prev[j]&&qL<=0&&qR>=0){continue;} /* dry & no inflow */
+      s.eta[j]=prev[j]-dt*(qR-qL)/dx;
+      if(s.bed[j]>0&&s.eta[j]<s.bed[j]-0.5)s.eta[j]=Math.max(s.eta[j],s.bed[j]-0.5);
+    }
+    /* light viscosity for stability */
+    var e2=s.eta.slice();
+    for(var m=1;m<N-1;m++)s.eta[m]=e2[m]+0.02*(e2[m-1]-2*e2[m]+e2[m+1]);
+    s.t+=dt;s.steps++;
+    for(var q=0;q<N;q++){
+      var depthHere=s.eta[q]-Math.max(s.bed[q],0);
+      if(s.bed[q]<=0&&s.eta[q]>s.maxEta)s.maxEta=s.eta[q];
+      if(s.bed[q]>0&&depthHere>0&&s.bed[q]>s.maxRunup)s.maxRunup=s.bed[q];
+    }
+  }
+  return s;
+}
+function peakPositionKm(s){var bi=0;for(var i=1;i<s.N;i++)if(s.eta[i]>s.eta[bi])bi=i;return (bi+0.5)*s.dx/1000;}
+function totalMass(s){var m=0;for(var i=0;i<s.N;i++)m+=s.eta[i]*s.dx;return m;}
+
+var PRESETS={
+  far:{mw:9.0,distKm:400,depth:5000,shelfKm:60,slopePct:1},
+  near:{mw:8.0,distKm:80,depth:3000,shelfKm:25,slopePct:1.5},
+  small:{mw:7.2,distKm:120,depth:4000,shelfKm:40,slopePct:2}
+};
+var DEFAULT_PARAMS={mw:8.6,distKm:180,depth:4000,shelfKm:40,slopePct:1,speed:20};
+
+/* ---------- UI ---------- */
+var state={params:Object.assign({},DEFAULT_PARAMS),sim:null,playing:false,raf:0,lastTs:0};
+function $(id){return document.getElementById(id);}
+function readParams(){
+  state.params={mw:parseFloat($("rngMw").value),distKm:parseFloat($("rngDist").value),
+    depth:parseFloat($("rngDepth").value),shelfKm:parseFloat($("rngShelf").value),
+    slopePct:parseFloat($("rngSlope").value),speed:parseFloat($("rngSpeed").value)};
+  return state.params;
+}
+function fmt(n,d){return n.toLocaleString("zh-Hant",{minimumFractionDigits:d||0,maximumFractionDigits:d||0});}
+function refreshLabels(){
+  var p=readParams();
+  $("vMw").textContent="Mw "+p.mw.toFixed(1);
+  $("vDist").textContent=p.distKm+" km";
+  $("vDepth").textContent=fmt(p.depth)+" m";
+  $("vShelf").textContent=p.shelfKm+" km";
+  $("vSlope").textContent=p.slopePct.toFixed(1)+" %";
+  $("vSpeed").textContent=p.speed+"×";
+  var s=summarize(p);
+  $("stWaveSpeed").innerHTML=fmt(s.deepSpeed*3.6)+" <span class='u'>km/h</span>";
+  $("stArrival").innerHTML=fmt(s.arrivalSec/60,1)+" <span class='u'>分鐘</span>";
+  $("stAmp0").innerHTML=fmt(s.amp0,2)+" <span class='u'>m</span>";
+  $("stShoal").innerHTML=fmt(s.nearHeight,2)+" <span class='u'>m</span>";
+  $("stRunup").innerHTML=fmt(s.runup,1)+" <span class='u'>m</span>";
+  $("stInund").innerHTML=(s.inundationM>=1000?fmt(s.inundationM/1000,2)+" <span class='u'>km</span>":fmt(s.inundationM)+" <span class='u'>m</span>");
+}
+function reset(){readParams();state.sim=createSim(state.params);state.playing=false;$("btnPlay").textContent="▶ 開始模擬";draw();refreshStats();}
+function refreshStats(){
+  if(!state.sim)return;
+  $("stTime").innerHTML=fmt(state.sim.t/60,1)+" <span class='u'>分鐘</span>";
+  $("stMaxEta").innerHTML=fmt(state.sim.maxEta,2)+" <span class='u'>m</span>";
+}
+function draw(){
+  var cv=$("board");if(!cv||!state.sim)return;
+  var ctx=null;try{ctx=cv.getContext("2d");}catch(e){}
+  if(!ctx)return;
+  var W=cv.width,H=cv.height,s=state.sim,p=state.params;
+  ctx.clearRect(0,0,W,H);
+  var sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,"#123a55");sky.addColorStop(0.45,"#0d2a3f");sky.addColorStop(1,"#071826");
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+  var seaY=H*0.42, bedMaxY=H-46;
+  function X(km){return km/s.Lkm*W;}
+  function bedY(bed){ /* sqrt depth scale so shelf is visible */
+    if(bed<0)return seaY+Math.sqrt(Math.min(1,-bed/Math.max(500,p.depth)))*(bedMaxY-seaY);
+    return seaY-Math.min(1,bed/40)*(seaY-60);
+  }
+  /* land + seabed */
+  ctx.beginPath();ctx.moveTo(0,H);
+  for(var i=0;i<s.N;i++)ctx.lineTo(X((i+0.5)*s.dx/1000),bedY(s.bed[i]));
+  ctx.lineTo(W,H);ctx.closePath();
+  ctx.fillStyle="#5b4a2f";ctx.fill();
+  ctx.strokeStyle="#c9a86a";ctx.lineWidth=1.5;ctx.stroke();
+  /* water body: surface eta exaggerated */
+  var exag=26; /* px per metre of eta */
+  ctx.beginPath();
+  var started=false;
+  for(var j=0;j<s.N;j++){
+    var x=X((j+0.5)*s.dx/1000), surf=seaY-s.eta[j]*exag, by=bedY(s.bed[j]);
+    if(s.bed[j]>0&&s.eta[j]<=s.bed[j]){started=false;continue;}
+    if(!started){ctx.moveTo(x,Math.min(surf,by));started=true;}else ctx.lineTo(x,surf);
+  }
+  ctx.lineTo(X(p.distKm),bedY(0));ctx.lineTo(0,bedY(s.bed[0]));ctx.closePath();
+  ctx.fillStyle="rgba(46,160,220,0.55)";ctx.fill();
+  ctx.beginPath();started=false;
+  for(var k=0;k<s.N;k++){
+    var x2=X((k+0.5)*s.dx/1000);
+    if(s.bed[k]>0&&s.eta[k]<=s.bed[k]){started=false;continue;}
+    var y2=seaY-s.eta[k]*exag;
+    if(!started){ctx.moveTo(x2,y2);started=true;}else ctx.lineTo(x2,y2);
+  }
+  ctx.strokeStyle="#7fd4ff";ctx.lineWidth=2.5;ctx.stroke();
+  /* sea level dashed */
+  ctx.setLineDash([5,5]);ctx.strokeStyle="rgba(255,255,255,.35)";ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(0,seaY);ctx.lineTo(W,seaY);ctx.stroke();ctx.setLineDash([]);
+  /* markers + labels */
+  ctx.fillStyle="#e8f4fb";ctx.font="14px system-ui,sans-serif";
+  ctx.fillText("震源 Mw "+p.mw.toFixed(1),10,24);
+  ctx.fillText("海岸線",X(p.distKm)-14,seaY-54);
+  ctx.strokeStyle="#ffb703";ctx.beginPath();ctx.moveTo(X(p.distKm),seaY-48);ctx.lineTo(X(p.distKm),bedY(0));ctx.stroke();
+  ctx.fillStyle="#9fc3d8";ctx.font="12px system-ui,sans-serif";
+  ctx.fillText("深海 "+fmt(p.depth)+" m",10,bedMaxY+24);
+  ctx.fillText("大陸棚 "+p.shelfKm+" km",X(Math.max(0,p.distKm-p.shelfKm))+4,bedMaxY+24);
+  ctx.fillText("陸地（坡度 "+p.slopePct.toFixed(1)+"%）",X(p.distKm)+8,bedMaxY+24);
+  ctx.fillText("t = "+(s.t/60).toFixed(1)+" 分鐘（波高垂直誇張顯示）",10,44);
+}
+function frame(ts){
+  if(!state.playing)return;
+  var dtReal=state.lastTs?Math.min(0.1,(ts-state.lastTs)/1000):0.016;
+  state.lastTs=ts;
+  stepSim(state.sim,dtReal*state.params.speed*10);
+  draw();refreshStats();
+  if(typeof requestAnimationFrame==="function")state.raf=requestAnimationFrame(frame);
+}
+function setPlaying(on){
+  state.playing=on;state.lastTs=0;
+  $("btnPlay").textContent=on?"⏸ 暫停":"▶ 開始模擬";
+  if(on&&typeof requestAnimationFrame==="function")state.raf=requestAnimationFrame(frame);
+}
+function applyPreset(name){
+  var pr=PRESETS[name];if(!pr)return;
+  $("rngMw").value=pr.mw;$("rngDist").value=pr.distKm;$("rngDepth").value=pr.depth;
+  $("rngShelf").value=pr.shelfKm;$("rngSlope").value=pr.slopePct;
+  refreshLabels();reset();
+}
+function init(){
+  ["rngMw","rngDist","rngDepth","rngShelf","rngSlope"].forEach(function(id){
+    $(id).addEventListener("input",function(){refreshLabels();reset();});
+  });
+  $("rngSpeed").addEventListener("input",function(){refreshLabels();});
+  $("btnPlay").addEventListener("click",function(){setPlaying(!state.playing);});
+  $("btnReset").addEventListener("click",reset);
+  $("btnStep").addEventListener("click",function(){stepSim(state.sim,60);draw();refreshStats();});
+  var btns=document.querySelectorAll("[data-preset]");
+  for(var i=0;i<btns.length;i++)(function(b){b.addEventListener("click",function(){applyPreset(b.getAttribute("data-preset"));});})(btns[i]);
+  refreshLabels();reset();
+}
+init(); /* script is at end of body: DOM ready */
+
+window.__app={G:G,waveSpeed:waveSpeed,shoalingFactor:shoalingFactor,shoaledHeight:shoaledHeight,
+  initialAmplitude:initialAmplitude,sourceWidthKm:sourceWidthKm,wavelengthKm:wavelengthKm,
+  runupEstimate:runupEstimate,inundationDistance:inundationDistance,bedElevation:bedElevation,
+  arrivalTimeSec:arrivalTimeSec,summarize:summarize,createSim:createSim,stepSim:stepSim,
+  peakPositionKm:peakPositionKm,totalMass:totalMass,PRESETS:PRESETS,DEFAULT_PARAMS:DEFAULT_PARAMS,
+  state:state,applyPreset:applyPreset,reset:reset};
+</script>
+</body>
+</html>
